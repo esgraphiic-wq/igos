@@ -29,6 +29,7 @@ const db = getFirestore(fb);
 const $ = id => document.getElementById(id);
 const MAX_SAVED_MESSAGES = 200;
 const HISTORY_TO_SEND = 20;
+const COUNCIL_MEMBER_TIMEOUT_MS = 45000;
 
 const state = {
   user: null,
@@ -379,12 +380,12 @@ function noteChip(note) {
 }
 
 // ---------- الإرسال ----------
-async function callModel(modelId, system, history, onText) {
+async function callModel(modelId, system, history, onText, signal) {
   const msgs = history.slice(-HISTORY_TO_SEND);
   if (modelId.startsWith('gemini:')) {
     const model = modelId.slice(7);
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': state.settings.geminiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
@@ -396,7 +397,7 @@ async function callModel(modelId, system, history, onText) {
   } else {
     const model = modelId.slice(3);
     const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
+      method: 'POST', signal,
       headers: {
         'content-type': 'application/json',
         authorization: 'Bearer ' + state.settings.openrouterKey,
@@ -429,13 +430,20 @@ async function runCouncil(system, question, statusEl, onChunk) {
   status();
   const parts = await Promise.all(members.map(async model => {
     let text = '';
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), COUNCIL_MEMBER_TIMEOUT_MS);
     try {
-      await callModel(model, system, state.messages, c => { text += c; });
+      await callModel(model, system, state.messages, c => { text += c; }, ctl.signal);
       text = splitMemoryNotes(text).clean;
       return text ? { model, text } : { model, error: 'مرجّعش رد' };
     } catch (e) {
+      // العضو البطيء مايعطّلش المجلس: لو كتب حاجة قبل ما الوقت يخلص بناخدها، وإلا بنعدّيه.
+      if (ctl.signal.aborted) {
+        text = splitMemoryNotes(text).clean;
+        return text ? { model, text } : { model, error: 'اتأخر في الرد فاتعدّى' };
+      }
       return { model, error: e.message || 'حصلت مشكلة' };
-    } finally { done++; status(); }
+    } finally { clearTimeout(timer); done++; status(); }
   }));
   const ok = parts.filter(p => !p.error);
   if (!ok.length) throw new Error('ولا عضو في المجلس رد. ' + parts[0].error);
