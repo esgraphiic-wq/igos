@@ -231,3 +231,19 @@ export function defaultGeminiModel(ids) {
     || usable.find(id => /flash/.test(id))
     || usable[0] || '';
 }
+
+// حارس وقت: بيلغي الطلب لو الموديل سكت أكتر من ms، أو لو المستخدم داس إيقاف.
+// touch() بتصفّر العدّاد مع كل حتة نص توصل.
+export function guard(ms, outer) {
+  const ctl = new AbortController();
+  const g = { signal: ctl.signal, timedOut: false, touch() {}, done() {} };
+  let t;
+  const arm = () => { clearTimeout(t); t = setTimeout(() => { g.timedOut = true; ctl.abort(); }, ms); };
+  const onOuter = () => ctl.abort();
+  if (outer) { if (outer.aborted) ctl.abort(); else outer.addEventListener('abort', onOuter, { once: true }); }
+  g.touch = arm;
+  g.done = () => { clearTimeout(t); outer?.removeEventListener('abort', onOuter); };
+  arm();
+  return g;
+}
+

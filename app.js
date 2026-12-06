@@ -9,7 +9,7 @@ import {
 import {
   pickMemory, buildSystemPrompt, splitMemoryNotes, renderMarkdown, speakable, readSSE,
   pickGemini, pickOpenRouter, defaultGeminiModel, isCore, LEARNED_FILE,
-  COUNCIL_ID, groupModels, councilMembers, buildJudgePrompt, shortModel,
+  COUNCIL_ID, groupModels, councilMembers, buildJudgePrompt, shortModel, guard,
 } from './core.js';
 
 // إعدادات مشروع Firebase (معرّفات عامة، مش أسرار).
@@ -29,7 +29,9 @@ const db = getFirestore(fb);
 const $ = id => document.getElementById(id);
 const MAX_SAVED_MESSAGES = 200;
 const HISTORY_TO_SEND = 20;
-const COUNCIL_MEMBER_TIMEOUT_MS = 45000;
+const COUNCIL_MEMBER_TIMEOUT_MS = 45000;   // أقصى وقت لرد عضو المجلس كله
+const JUDGE_IDLE_TIMEOUT_MS = 40000;       // أقصى سكوت للموديل اللي بيلخّص
+const IDLE_TIMEOUT_MS = 60000;             // أقصى سكوت في الشات العادي
 
 const state = {
   user: null,
@@ -421,8 +423,8 @@ async function errText(r) {
 }
 
 // المجلس: الأعضاء يردوا مع بعض، وبعدين موديل واحد يطلّع الإجابة النهائية.
-// بيرجّع ردود الأعضاء، والإجابة النهائية بتتبعت على onChunk.
-async function runCouncil(system, question, statusEl, onChunk) {
+// بيرجّع ردود الأعضاء، و final لو الإجابة النهائية اتاخدت من عضو مباشرة.
+async function runCouncil(system, question, statusEl, onChunk, stop) {
   const members = councilMembers(state.settings.council, state.models);
   if (members.length < 2) throw new Error('المجلس محتاج موديلين على الأقل. اختارهم من الإعدادات.');
   let done = 0;
@@ -430,33 +432,37 @@ async function runCouncil(system, question, statusEl, onChunk) {
   status();
   const parts = await Promise.all(members.map(async model => {
     let text = '';
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), COUNCIL_MEMBER_TIMEOUT_MS);
+    const g = guard(COUNCIL_MEMBER_TIMEOUT_MS, stop);   // من غير touch: ده حد أقصى للعضو كله
     try {
-      await callModel(model, system, state.messages, c => { text += c; }, ctl.signal);
+      await callModel(model, system, state.messages, c => { text += c; }, g.signal);
       text = splitMemoryNotes(text).clean;
       return text ? { model, text } : { model, error: 'مرجّعش رد' };
     } catch (e) {
       // العضو البطيء مايعطّلش المجلس: لو كتب حاجة قبل ما الوقت يخلص بناخدها، وإلا بنعدّيه.
-      if (ctl.signal.aborted) {
+      if (g.signal.aborted) {
         text = splitMemoryNotes(text).clean;
         return text ? { model, text } : { model, error: 'اتأخر في الرد فاتعدّى' };
       }
       return { model, error: e.message || 'حصلت مشكلة' };
-    } finally { clearTimeout(timer); done++; status(); }
+    } finally { g.done(); done++; status(); }
   }));
   const ok = parts.filter(p => !p.error);
+  if (stop.aborted) throw new DOMException('stopped', 'AbortError');
   if (!ok.length) throw new Error('ولا عضو في المجلس رد. ' + parts[0].error);
-  if (ok.length === 1) { onChunk(ok[0].text); return parts; }
+  const longest = ok.reduce((x, y) => (y.text.length > x.text.length ? y : x));
+  if (ok.length === 1) return { parts, final: longest.text };
   statusEl.textContent = 'بلخّص ردود المجلس…';
   const judge = (state.models.find(m => m.preferred && ok.some(p => p.model === m.id)) || {}).id || ok[0].model;
   const history = [...state.messages.slice(0, -1), { role: 'user', text: buildJudgePrompt(question, ok) }];
+  const g = guard(JUDGE_IDLE_TIMEOUT_MS, stop);
   try {
-    await callModel(judge, system, history, onChunk);
+    await callModel(judge, system, history, c => { g.touch(); onChunk(c); }, g.signal);
+    return { parts };
   } catch (e) {
-    onChunk(ok[0].text);   // لو التلخيص وقع، نعرض أول رد سليم بدل ما نضيّع الشغل
-  }
-  return parts;
+    if (stop.aborted) throw e;
+    // لو التلخيص وقع أو اتأخر، نعرض أكمل رد من الأعضاء بدل ما نضيّع الشغل.
+    return { parts, final: longest.text, note: 'التلخيص اتأخر، فده أكمل رد من الأعضاء.' };
+  } finally { g.done(); }
 }
 
 async function send() {
@@ -465,7 +471,8 @@ async function send() {
   const modelId = state.settings.model;
   if (!modelId) { openSettings('حط مفتاح الأول.'); return; }
   state.busy = true;
-  $('btnSend').disabled = true;
+  state.stop = new AbortController();
+  setSendButton(true);
   $('inp').value = ''; autoGrow();
   speechSynthesis.cancel();
 
@@ -486,38 +493,66 @@ async function send() {
   const box = $('msgs');
   box.scrollTop = box.scrollHeight;
 
-  try {
-    const onChunk = chunk => {
-      reply.text += chunk;
-      body.innerHTML = renderMarkdown(splitMemoryNotes(reply.text).clean);
-      box.scrollTop = box.scrollHeight;
-    };
-    if (modelId === COUNCIL_ID) {
-      reply.parts = await runCouncil(system, text, body, onChunk);
-      el.insertBefore(councilDetails(reply.parts), el.querySelector('.tag'));
-    } else {
-      await callModel(modelId, system, state.messages, onChunk);
-    }
+  const finish = () => {
     const { clean, notes } = splitMemoryNotes(reply.text);
     reply.text = clean || '(الموديل مرجّعش رد)';
     body.innerHTML = renderMarkdown(reply.text);
     state.messages.push(reply);
     for (const n of notes) box.append(noteChip(n));
     box.scrollTop = box.scrollHeight;
-    if (state.settings.speak) speak(reply.text);
     saveChat().catch(() => toast('المحادثة متحفظتش'));
+  };
+  const g = guard(IDLE_TIMEOUT_MS, state.stop.signal);
+  try {
+    const onChunk = chunk => {
+      g.touch();
+      reply.text += chunk;
+      body.innerHTML = renderMarkdown(splitMemoryNotes(reply.text).clean);
+      box.scrollTop = box.scrollHeight;
+    };
+    if (modelId === COUNCIL_ID) {
+      g.done();   // المجلس له حدود وقت خاصة بكل مرحلة
+      const res = await runCouncil(system, text, body, onChunk, state.stop.signal);
+      reply.parts = res.parts;
+      if (res.final) reply.text = res.final;
+      if (res.note) toast(res.note, 4000);
+      el.insertBefore(councilDetails(reply.parts), el.querySelector('.tag'));
+    } else {
+      await callModel(modelId, system, state.messages, onChunk, g.signal);
+    }
+    finish();
+    if (state.settings.speak) speak(reply.text);
   } catch (e) {
-    el.classList.add('error');
-    body.textContent = e.message || 'حصلت مشكلة في الاتصال.';
-    state.messages.pop();           // نشيل سؤال المستخدم عشان يعيد المحاولة
-    $('inp').value = text; autoGrow();
+    const stopped = state.stop.signal.aborted;
+    if ((stopped || g.timedOut) && splitMemoryNotes(reply.text).clean) {
+      // فيه جزء من الرد وصل: نحتفظ بيه بدل ما نرميه.
+      finish();
+      toast(stopped ? 'وقّفت الرد.' : 'الموديل وقف في النص، ده اللي وصل.', 4000);
+    } else {
+      el.classList.add('error');
+      body.textContent = stopped ? 'وقّفت الرد.'
+        : g.timedOut ? 'الموديل اتأخر قوي ومردّش. جرّب تاني أو اختار موديل تاني.'
+        : (e.message || 'حصلت مشكلة في الاتصال.');
+      state.messages.pop();           // نشيل سؤال المستخدم عشان يعيد المحاولة
+      $('inp').value = text; autoGrow();
+    }
   } finally {
+    g.done();
     el.classList.remove('typing');
     state.busy = false;
-    $('btnSend').disabled = false;
+    setSendButton(false);
   }
 }
-$('btnSend').onclick = send;
+// زرار الإرسال بيتحول لزرار إيقاف طول ما الموديل بيرد.
+function setSendButton(busy) {
+  const b = $('btnSend');
+  b.classList.toggle('stop', busy);
+  b.textContent = busy ? '■' : '➤';
+  b.title = busy ? 'إيقاف' : 'إرسال';
+  b.setAttribute('aria-label', b.title);
+}
+$('btnSend').onclick = () => { if (state.busy) state.stop?.abort(); else send(); };
+
 $('inp').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });

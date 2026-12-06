@@ -1,5 +1,5 @@
 // شبكة أولًا (مع التأكد من آخر نسخة كل مرة عشان التحديثات توصل فورًا)، والكاش احتياطي لو النت قاطع.
-const CACHE = 'igos-v3';
+const CACHE = 'igos-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {

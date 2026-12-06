@@ -150,3 +150,31 @@ test('judge prompt carries the question and every answer', () => {
   assert.match(p, /العضو 2 \(x\/b\)[\s\S]*رد ب/);
   assert.equal(shortModel('or:x/b:free'), 'x/b');
 });
+
+import { guard } from './core.js';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+test('guard aborts after silence and marks it as a timeout', async () => {
+  const g = guard(30);
+  await sleep(60);
+  assert.ok(g.signal.aborted); assert.ok(g.timedOut);
+});
+
+test('guard stays alive while chunks keep arriving', async () => {
+  const g = guard(40);
+  for (let i = 0; i < 4; i++) { await sleep(20); g.touch(); }
+  assert.ok(!g.signal.aborted);
+  g.done(); await sleep(60);
+  assert.ok(!g.signal.aborted);
+});
+
+test('guard follows the stop signal without calling it a timeout', async () => {
+  const stop = new AbortController();
+  const g = guard(1000, stop.signal);
+  stop.abort();
+  assert.ok(g.signal.aborted); assert.ok(!g.timedOut);
+  g.done();
+  const already = guard(1000, stop.signal);
+  assert.ok(already.signal.aborted);
+  already.done();
+});
