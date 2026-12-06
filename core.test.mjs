@@ -101,7 +101,7 @@ test('default Gemini model prefers a stable flash text model', () => {
   assert.equal(defaultGeminiModel([]), '');
 });
 
-import { groupModels, defaultCouncil, councilMembers, buildJudgePrompt, shortModel, COUNCIL_SIZE } from './core.js';
+import { groupModels, defaultCouncil, councilMembers, buildJudgePrompt, shortModel, COUNCIL_SIZE, modelSize } from './core.js';
 
 const catalog = [
   { id: 'gemini:gemini-flash-latest', provider: 'gemini', preferred: true },
@@ -119,9 +119,20 @@ test('models are grouped and empty groups dropped', () => {
   assert.equal(groupModels(catalog.slice(0, 2)).length, 1);
 });
 
-test('default council mixes vendors and skips google duplicates', () => {
-  assert.deepEqual(defaultCouncil(catalog), ['gemini:gemini-flash-latest', 'or:meta-llama/llama-x:free', 'or:deepseek/deepseek-x:free']);
+test('default council takes the largest free model per vendor', () => {
+  const live = ['~recursive/flint-latest', 'baidu/ernie-5.5-flash-preview', 'google/gemma-4-26b-a4b-it', 'google/gemma-4-31b-it',
+    'liquid/lfm-3-1.7b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'nvidia/nemotron-3-ultra-550b-a55b', 'scaledown/toolcall']
+    .map(id => ({ id: `or:${id}:free`, provider: 'openrouter' }));
+  const all = [{ id: 'gemini:gemini-flash-latest', provider: 'gemini', preferred: true }, ...live];
+  assert.deepEqual(defaultCouncil(all), ['gemini:gemini-flash-latest', 'or:nvidia/nemotron-3-ultra-550b-a55b:free', 'or:google/gemma-4-31b-it:free']);
   assert.deepEqual(defaultCouncil(catalog.slice(0, 2)), ['gemini:gemini-flash-latest']);
+  assert.equal(defaultCouncil(catalog).length, 3);
+});
+
+test('modelSize reads the parameter count from the id', () => {
+  assert.equal(modelSize('or:nvidia/nemotron-3-ultra-550b-a55b:free'), 550);
+  assert.equal(modelSize('or:liquid/lfm-3-1.7b:free'), 1.7);
+  assert.equal(modelSize('or:baidu/ernie-5.5-flash-preview:free'), 0);
 });
 
 test('saved council is used only while its models still exist', () => {

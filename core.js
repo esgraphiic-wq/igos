@@ -175,18 +175,26 @@ export function groupModels(models) {
   ].filter(g => g.items.length);
 }
 
-// أعضاء المجلس الافتراضيين: Gemini المفضّل + موديلين مجانيين من شركات مختلفة.
+// حجم الموديل بالمليار باراميتر من اسمه (مثلًا "31b" = 31). لو مش مكتوب بيرجّع 0.
+export function modelSize(id) {
+  const sizes = [...id.matchAll(/(?:^|[-_/])(\d+(?:\.\d+)?)b(?=[-_:]|$)/g)].map(m => +m[1]);
+  return sizes.length ? Math.max(...sizes) : 0;
+}
+
+// أعضاء المجلس الافتراضيين: Gemini المفضّل + أكبر موديلين مجانيين، كل واحد من شركة مختلفة.
 export function defaultCouncil(models) {
   const picks = [];
   const gem = models.find(m => m.preferred) || models.find(m => m.provider === 'gemini');
   if (gem) picks.push(gem.id);
+  const free = models
+    .filter(m => m.provider === 'openrouter' && m.id.endsWith(':free'))
+    .map(m => ({ id: m.id, vendor: m.id.slice(3).split('/')[0].replace(/^~/, ''), size: modelSize(m.id) }))
+    .sort((a, b) => b.size - a.size);
   const vendors = new Set();
-  for (const m of models) {
+  for (const m of free) {
     if (picks.length >= COUNCIL_SIZE) break;
-    if (m.provider !== 'openrouter' || !m.id.endsWith(':free')) continue;
-    const vendor = m.id.slice(3).split('/')[0];
-    if (vendor === 'google' || vendor === 'openrouter' || vendors.has(vendor)) continue;
-    vendors.add(vendor);
+    if (m.vendor === 'openrouter' || vendors.has(m.vendor)) continue;
+    vendors.add(m.vendor);
     picks.push(m.id);
   }
   return picks;
