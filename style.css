@@ -61,6 +61,14 @@ main { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direct
 .body pre { direction: ltr; text-align: left; background: #2a2622; color: #f6f1e7; padding: 10px; border-radius: 10px; overflow-x: auto; }
 .body code { direction: ltr; unicode-bidi: embed; background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 5px; font-size: 14px; }
 .body pre code { background: none; padding: 0; }
+.council { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.council details { border: 1px dashed var(--line); border-radius: 10px; padding: 4px 10px; font-size: 14px; }
+.council summary { cursor: pointer; color: var(--muted); direction: ltr; text-align: left; }
+.council .body { padding: 6px 0; border: 0; background: none; }
+.settings select {
+  display: block; width: 100%; margin-top: 4px; padding: 9px; direction: ltr;
+  border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 14px; background: #fff;
+}
 .chip {
   align-self: center; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   background: #fff6dc; border: 1px solid #ecd9a0; border-radius: 12px; padding: 6px 12px; font-size: 14px; max-width: 95%;

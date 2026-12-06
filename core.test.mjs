@@ -100,3 +100,42 @@ test('default Gemini model prefers a stable flash text model', () => {
   assert.equal(defaultGeminiModel(['gemini-3-flash-preview']), 'gemini-3-flash-preview');
   assert.equal(defaultGeminiModel([]), '');
 });
+
+import { groupModels, defaultCouncil, councilMembers, buildJudgePrompt, shortModel, COUNCIL_SIZE } from './core.js';
+
+const catalog = [
+  { id: 'gemini:gemini-flash-latest', provider: 'gemini', preferred: true },
+  { id: 'gemini:gemini-pro-latest', provider: 'gemini' },
+  { id: 'or:google/gemma-x:free', provider: 'openrouter' },
+  { id: 'or:meta-llama/llama-x:free', provider: 'openrouter' },
+  { id: 'or:meta-llama/llama-y:free', provider: 'openrouter' },
+  { id: 'or:deepseek/deepseek-x:free', provider: 'openrouter' },
+  { id: 'or:anthropic/claude-x', provider: 'openrouter' },
+];
+
+test('models are grouped and empty groups dropped', () => {
+  const g = groupModels(catalog);
+  assert.deepEqual(g.map(x => [x.label, x.items.length]), [['Gemini', 2], ['OpenRouter · مجاني', 4], ['OpenRouter · مدفوع', 1]]);
+  assert.equal(groupModels(catalog.slice(0, 2)).length, 1);
+});
+
+test('default council mixes vendors and skips google duplicates', () => {
+  assert.deepEqual(defaultCouncil(catalog), ['gemini:gemini-flash-latest', 'or:meta-llama/llama-x:free', 'or:deepseek/deepseek-x:free']);
+  assert.deepEqual(defaultCouncil(catalog.slice(0, 2)), ['gemini:gemini-flash-latest']);
+});
+
+test('saved council is used only while its models still exist', () => {
+  const saved = ['or:anthropic/claude-x', 'gemini:gemini-pro-latest'];
+  assert.deepEqual(councilMembers(saved, catalog), saved);
+  assert.deepEqual(councilMembers(['or:gone/model', 'or:anthropic/claude-x'], catalog), defaultCouncil(catalog));
+  assert.deepEqual(councilMembers(undefined, catalog), defaultCouncil(catalog));
+  assert.ok(councilMembers([...saved, ...saved, 'gemini:gemini-flash-latest', 'or:deepseek/deepseek-x:free'], catalog).length <= COUNCIL_SIZE);
+});
+
+test('judge prompt carries the question and every answer', () => {
+  const p = buildJudgePrompt('أسعّر إزاي؟', [{ model: 'gemini:a', text: 'رد أ' }, { model: 'or:x/b:free', text: 'رد ب' }]);
+  assert.match(p, /أسعّر إزاي؟/);
+  assert.match(p, /العضو 1 \(a\)[\s\S]*رد أ/);
+  assert.match(p, /العضو 2 \(x\/b\)[\s\S]*رد ب/);
+  assert.equal(shortModel('or:x/b:free'), 'x/b');
+});

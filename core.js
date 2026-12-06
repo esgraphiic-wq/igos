@@ -162,6 +162,59 @@ export async function readSSE(response, pick, onText) {
 export const pickGemini = j => (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
 export const pickOpenRouter = j => j.choices?.[0]?.delta?.content || '';
 
+// ---------- المجلس ----------
+export const COUNCIL_ID = 'council';
+export const COUNCIL_SIZE = 3;
+
+// بيقسّم الموديلات لمجموعات للقايمة: Gemini، OpenRouter المجاني، OpenRouter المدفوع.
+export function groupModels(models) {
+  return [
+    { label: 'Gemini', items: models.filter(m => m.provider === 'gemini') },
+    { label: 'OpenRouter · مجاني', items: models.filter(m => m.provider === 'openrouter' && m.id.endsWith(':free')) },
+    { label: 'OpenRouter · مدفوع', items: models.filter(m => m.provider === 'openrouter' && !m.id.endsWith(':free')) },
+  ].filter(g => g.items.length);
+}
+
+// أعضاء المجلس الافتراضيين: Gemini المفضّل + موديلين مجانيين من شركات مختلفة.
+export function defaultCouncil(models) {
+  const picks = [];
+  const gem = models.find(m => m.preferred) || models.find(m => m.provider === 'gemini');
+  if (gem) picks.push(gem.id);
+  const vendors = new Set();
+  for (const m of models) {
+    if (picks.length >= COUNCIL_SIZE) break;
+    if (m.provider !== 'openrouter' || !m.id.endsWith(':free')) continue;
+    const vendor = m.id.slice(3).split('/')[0];
+    if (vendor === 'google' || vendor === 'openrouter' || vendors.has(vendor)) continue;
+    vendors.add(vendor);
+    picks.push(m.id);
+  }
+  return picks;
+}
+
+// الأعضاء الفعليين: المحفوظين لو لسه موجودين في القايمة، وإلا الافتراضيين.
+export function councilMembers(saved, models) {
+  const ids = new Set(models.map(m => m.id));
+  const valid = [...new Set((saved || []).filter(id => ids.has(id)))];
+  return valid.length >= 2 ? valid.slice(0, COUNCIL_SIZE) : defaultCouncil(models);
+}
+
+export function buildJudgePrompt(question, answers) {
+  const parts = [
+    'سؤال إسلام:', question, '',
+    'دي ردود أعضاء المجلس على السؤال. كل عضو رد لوحده ومشافش رد التاني:',
+  ];
+  answers.forEach((a, i) => parts.push(`\n--- العضو ${i + 1} (${shortModel(a.model)}) ---\n${a.text}`));
+  parts.push(
+    '\nالمطلوب: اكتب لإسلام إجابة واحدة نهائية بالمصري، تاخد أحسن ما في الردود وتصحّح أي غلط.',
+    'لو الأعضاء اختلفوا في نقطة مهمة، قول الاختلاف في سطر واحد وقول إنت مع مين وليه.',
+    'متقولش "العضو الأول قال" في كل جملة، ومتكررش الردود. ابدأ بالإجابة على طول.',
+  );
+  return parts.join('\n');
+}
+
+export const shortModel = id => (id || '').replace(/^(gemini|or):/, '').replace(/:free$/, '');
+
 // بيختار موديل Gemini افتراضي معقول من القائمة اللي راجعة من جوجل.
 export function defaultGeminiModel(ids) {
   const usable = ids.filter(id => /gemini/.test(id) && !/(image|tts|live|embedding|audio|vision|robotics|computer)/.test(id));

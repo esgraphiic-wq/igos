@@ -1,5 +1,5 @@
 // شبكة أولًا، والكاش احتياطي لو النت قاطع. طلبات الموديلات وFirebase مش بتتخزن.
-const CACHE = 'igos-v1';
+const CACHE = 'igos-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {

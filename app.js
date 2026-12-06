@@ -9,6 +9,7 @@ import {
 import {
   pickMemory, buildSystemPrompt, splitMemoryNotes, renderMarkdown, speakable, readSSE,
   pickGemini, pickOpenRouter, defaultGeminiModel, isCore, LEARNED_FILE,
+  COUNCIL_ID, groupModels, councilMembers, buildJudgePrompt, shortModel,
 } from './core.js';
 
 // إعدادات مشروع Firebase (معرّفات عامة، مش أسرار).
@@ -105,6 +106,7 @@ function openSettings(msg = '') {
   $('optAutoSend').checked = !!state.settings.autoSend;
   $('optSpeak').checked = !!state.settings.speak;
   $('setMsg').textContent = msg;
+  fillCouncilSelects();
   renderMemList();
   $('dlgSettings').showModal();
 }
@@ -114,10 +116,12 @@ $('btnSaveSettings').onclick = async () => {
   state.settings.openrouterKey = $('kOpenrouter').value.trim();
   state.settings.autoSend = $('optAutoSend').checked;
   state.settings.speak = $('optSpeak').checked;
+  state.settings.council = ['c1', 'c2', 'c3'].map(id => $(id).value).filter(Boolean);
   $('btnSpeak').classList.toggle('on', state.settings.speak);
   try {
     await saveSettings();
     await loadModels();
+    fillCouncilSelects();
     $('setMsg').textContent = 'اتحفظ.';
   } catch (e) {
     $('setMsg').textContent = 'الحفظ منجحش: ' + (e.code || e.message);
@@ -211,7 +215,7 @@ async function loadModels() {
         .map(m => m.name.replace(/^models\//, ''));
       const def = defaultGeminiModel(ids);
       for (const id of ids.filter(i => /gemini/.test(i))) {
-        models.push({ id: 'gemini:' + id, provider: 'gemini', label: 'Gemini · ' + id, preferred: id === def });
+        models.push({ id: 'gemini:' + id, provider: 'gemini', preferred: id === def });
       }
     } catch (e) { toast('مقدرتش أجيب موديلات Gemini (' + e.message + ')', 4000); }
   }
@@ -225,7 +229,7 @@ async function loadModels() {
         return fa - fbb || a.localeCompare(b);
       });
       for (const id of list) {
-        models.push({ id: 'or:' + id, provider: 'openrouter', label: (id.endsWith(':free') ? 'مجاني · ' : 'OpenRouter · ') + id });
+        models.push({ id: 'or:' + id, provider: 'openrouter' });
       }
     } catch (e) { toast('مقدرتش أجيب موديلات OpenRouter (' + e.message + ')', 4000); }
   }
@@ -236,10 +240,31 @@ async function loadModels() {
     sel.append(new Option('مفيش موديل، حط مفتاح من الإعدادات', ''));
     return;
   }
-  for (const m of models) sel.append(new Option(m.label, m.id));
-  const saved = models.find(m => m.id === state.settings.model);
+  if (models.length >= 2) sel.append(new Option('🏛 المجلس (كذا موديل يردوا وواحد يلخّص)', COUNCIL_ID));
+  fillModelOptions(sel);
+  const saved = state.settings.model === COUNCIL_ID && models.length >= 2
+    ? { id: COUNCIL_ID } : models.find(m => m.id === state.settings.model);
   sel.value = (saved || models.find(m => m.preferred) || models[0]).id;
   state.settings.model = sel.value;
+}
+// بيملا قايمة بالموديلات مقسّمة مجموعات.
+function fillModelOptions(sel) {
+  for (const g of groupModels(state.models)) {
+    const og = document.createElement('optgroup');
+    og.label = `${g.label} (${g.items.length})`;
+    for (const m of g.items) og.append(new Option(shortModel(m.id), m.id));
+    sel.append(og);
+  }
+}
+function fillCouncilSelects() {
+  const members = councilMembers(state.settings.council, state.models);
+  ['c1', 'c2', 'c3'].forEach((id, i) => {
+    const sel = $(id);
+    sel.innerHTML = '';
+    sel.append(new Option('بدون', ''));
+    fillModelOptions(sel);
+    sel.value = members[i] || '';
+  });
 }
 $('modelSel').onchange = () => {
   state.settings.model = $('modelSel').value;
@@ -297,13 +322,30 @@ function bubble(m) {
   body.innerHTML = m.role === 'assistant' ? renderMarkdown(m.text) : '';
   if (m.role === 'user') body.textContent = m.text;
   el.append(body);
+  if (m.role === 'assistant' && m.parts?.length) el.append(councilDetails(m.parts));
   if (m.role === 'assistant' && m.model) {
     const tag = document.createElement('div');
     tag.className = 'tag';
-    tag.textContent = m.model.replace(/^(gemini|or):/, '');
+    tag.textContent = m.model === COUNCIL_ID ? 'المجلس' : shortModel(m.model);
     el.append(tag);
   }
   return el;
+}
+// ردود أعضاء المجلس، مقفولة تحت الرد النهائي وتتفتح بالضغط.
+function councilDetails(parts) {
+  const wrap = document.createElement('div');
+  wrap.className = 'council';
+  for (const p of parts) {
+    const d = document.createElement('details');
+    const s = document.createElement('summary');
+    s.textContent = (p.error ? '✕ ' : '') + shortModel(p.model);
+    const body = document.createElement('div');
+    body.className = 'body';
+    if (p.error) body.textContent = p.error; else body.innerHTML = renderMarkdown(p.text);
+    d.append(s, body);
+    wrap.append(d);
+  }
+  return wrap;
 }
 function renderMessages() {
   const box = $('msgs');
@@ -377,6 +419,38 @@ async function errText(r) {
   return `الموديل رجّع خطأ ${r.status}. ${detail}`.trim();
 }
 
+// المجلس: الأعضاء يردوا مع بعض، وبعدين موديل واحد يطلّع الإجابة النهائية.
+// بيرجّع ردود الأعضاء، والإجابة النهائية بتتبعت على onChunk.
+async function runCouncil(system, question, statusEl, onChunk) {
+  const members = councilMembers(state.settings.council, state.models);
+  if (members.length < 2) throw new Error('المجلس محتاج موديلين على الأقل. اختارهم من الإعدادات.');
+  let done = 0;
+  const status = () => { statusEl.textContent = `المجلس بيرد: ${done} من ${members.length}`; };
+  status();
+  const parts = await Promise.all(members.map(async model => {
+    let text = '';
+    try {
+      await callModel(model, system, state.messages, c => { text += c; });
+      text = splitMemoryNotes(text).clean;
+      return text ? { model, text } : { model, error: 'مرجّعش رد' };
+    } catch (e) {
+      return { model, error: e.message || 'حصلت مشكلة' };
+    } finally { done++; status(); }
+  }));
+  const ok = parts.filter(p => !p.error);
+  if (!ok.length) throw new Error('ولا عضو في المجلس رد. ' + parts[0].error);
+  if (ok.length === 1) { onChunk(ok[0].text); return parts; }
+  statusEl.textContent = 'بلخّص ردود المجلس…';
+  const judge = (state.models.find(m => m.preferred && ok.some(p => p.model === m.id)) || {}).id || ok[0].model;
+  const history = [...state.messages.slice(0, -1), { role: 'user', text: buildJudgePrompt(question, ok) }];
+  try {
+    await callModel(judge, system, history, onChunk);
+  } catch (e) {
+    onChunk(ok[0].text);   // لو التلخيص وقع، نعرض أول رد سليم بدل ما نضيّع الشغل
+  }
+  return parts;
+}
+
 async function send() {
   const text = $('inp').value.trim();
   if (!text || state.busy) return;
@@ -405,11 +479,17 @@ async function send() {
   box.scrollTop = box.scrollHeight;
 
   try {
-    await callModel(modelId, system, state.messages, chunk => {
+    const onChunk = chunk => {
       reply.text += chunk;
       body.innerHTML = renderMarkdown(splitMemoryNotes(reply.text).clean);
       box.scrollTop = box.scrollHeight;
-    });
+    };
+    if (modelId === COUNCIL_ID) {
+      reply.parts = await runCouncil(system, text, body, onChunk);
+      el.insertBefore(councilDetails(reply.parts), el.querySelector('.tag'));
+    } else {
+      await callModel(modelId, system, state.messages, onChunk);
+    }
     const { clean, notes } = splitMemoryNotes(reply.text);
     reply.text = clean || '(الموديل مرجّعش رد)';
     body.innerHTML = renderMarkdown(reply.text);
