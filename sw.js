@@ -1,5 +1,5 @@
-// شبكة أولًا، والكاش احتياطي لو النت قاطع. طلبات الموديلات وFirebase مش بتتخزن.
-const CACHE = 'igos-v2';
+// شبكة أولًا (مع التأكد من آخر نسخة كل مرة عشان التحديثات توصل فورًا)، والكاش احتياطي لو النت قاطع.
+const CACHE = 'igos-v3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {
@@ -13,7 +13,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, { cache: 'no-cache' }).then(r => {
       const copy = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return r;
