@@ -1,0 +1,116 @@
+:root {
+  --paper: #f6f1e7;
+  --card: #fffdf8;
+  --ink: #2a2622;
+  --muted: #7c746a;
+  --line: #e4dccd;
+  --accent: #c2572b;
+  --accent-ink: #fff;
+  --user: #efe6d4;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--paper); color: var(--ink);
+  font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif;
+  font-size: 16px; line-height: 1.7;
+}
+.hidden { display: none !important; }
+button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; }
+.primary { background: var(--accent); color: var(--accent-ink); border-radius: 12px; padding: 10px 18px; font-weight: 600; }
+.primary.small, .ghost.small { padding: 4px 12px; font-size: 14px; }
+.ghost { border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; background: var(--card); }
+.icon { width: 40px; height: 40px; border-radius: 10px; font-size: 18px; flex: none; }
+.icon:hover { background: var(--line); }
+.icon.on { background: var(--accent); color: var(--accent-ink); }
+.err { color: #b3261e; min-height: 1.5em; }
+.hint { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }
+
+/* الدخول */
+#login { height: 100%; display: grid; place-items: center; padding: 24px; }
+.login-card { text-align: center; }
+.login-card .logo { width: 96px; height: 96px; }
+.login-card h1 { margin: 12px 0 0; font-size: 34px; letter-spacing: 2px; }
+.login-card p { color: var(--muted); margin: 4px 0 24px; }
+
+/* التطبيق */
+#app { height: 100%; display: flex; flex-direction: column; max-width: 860px; margin: 0 auto; }
+header {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+  padding-top: calc(8px + env(safe-area-inset-top)); border-bottom: 1px solid var(--line);
+}
+#modelSel {
+  flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
+}
+main { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; }
+.empty { margin: auto; text-align: center; color: var(--muted); }
+.empty img { width: 72px; opacity: .9; }
+.msg { max-width: 88%; }
+.msg .body { padding: 10px 14px; border-radius: 16px; overflow-wrap: anywhere; }
+.msg.user { align-self: flex-start; }
+.msg.user .body { background: var(--user); border-end-start-radius: 4px; white-space: pre-wrap; }
+.msg.assistant { align-self: flex-end; }
+.msg.assistant .body { background: var(--card); border: 1px solid var(--line); border-end-end-radius: 4px; }
+.msg.error .body { border-color: #b3261e; color: #b3261e; }
+.msg.typing .body:empty::after { content: "…"; color: var(--muted); }
+.msg .tag { font-size: 11px; color: var(--muted); margin-top: 2px; text-align: end; direction: ltr; }
+.body p { margin: 0 0 8px; } .body p:last-child { margin-bottom: 0; }
+.body ul, .body ol { margin: 0 0 8px; padding-inline-start: 22px; }
+.body h4 { margin: 8px 0 4px; }
+.body pre { direction: ltr; text-align: left; background: #2a2622; color: #f6f1e7; padding: 10px; border-radius: 10px; overflow-x: auto; }
+.body code { direction: ltr; unicode-bidi: embed; background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 5px; font-size: 14px; }
+.body pre code { background: none; padding: 0; }
+.chip {
+  align-self: center; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: #fff6dc; border: 1px solid #ecd9a0; border-radius: 12px; padding: 6px 12px; font-size: 14px; max-width: 95%;
+}
+.chip button { border: 1px solid #d9c27f; border-radius: 8px; padding: 2px 10px; background: #fff; }
+
+footer { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.used-mem { font-size: 12px; color: var(--muted); min-height: 18px; padding: 0 6px; }
+.composer { display: flex; align-items: flex-end; gap: 8px; }
+#inp {
+  flex: 1; resize: none; font: inherit; padding: 11px 14px; border-radius: 22px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink); max-height: 160px;
+}
+#inp:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mic, .send { width: 46px; height: 46px; border-radius: 50%; flex: none; font-size: 20px; }
+.mic { background: var(--card); border: 1px solid var(--line); }
+.mic.on { background: var(--accent); color: #fff; animation: pulse 1.2s infinite; }
+.send { background: var(--accent); color: var(--accent-ink); transform: scaleX(-1); }
+.send:disabled { opacity: .5; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(194,87,43,.5); } 100% { box-shadow: 0 0 0 16px rgba(194,87,43,0); } }
+@media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
+
+/* قائمة المحادثات */
+.drawer {
+  position: fixed; inset-block: 0; inset-inline-start: 0; width: min(320px, 86vw); z-index: 20;
+  background: var(--card); border-inline-end: 1px solid var(--line); padding: 14px; overflow-y: auto;
+}
+.drawer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.chat-item { display: block; width: 100%; text-align: start; padding: 10px; border-radius: 10px; }
+.chat-item:hover { background: var(--user); }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 10; }
+
+/* الإعدادات */
+dialog { border: 0; border-radius: 18px; padding: 0; width: min(520px, 94vw); background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+.settings { padding: 20px; }
+.settings h2 { margin: 0 0 8px; }
+.settings h3 { margin: 18px 0 4px; font-size: 16px; }
+.settings label { display: block; margin: 10px 0; font-size: 14px; }
+.settings label.row { display: flex; gap: 8px; align-items: center; font-size: 15px; }
+.settings input[type=password] {
+  display: block; width: 100%; margin-top: 4px; padding: 10px; direction: ltr;
+  border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff;
+}
+.mem-list { margin-top: 10px; max-height: 180px; overflow-y: auto; font-size: 14px; }
+.mem-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.mem-row span { direction: ltr; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap; }
+
+.toast {
+  position: fixed; bottom: 90px; inset-inline: 0; margin: auto; width: fit-content; max-width: 90vw; z-index: 50;
+  background: var(--ink); color: var(--paper); padding: 8px 16px; border-radius: 12px; font-size: 14px;
+}

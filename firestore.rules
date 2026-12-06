@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // كل بيانات IGOS (المفاتيح، الذاكرة، المحادثات) تحت users/{uid}.
+    // مسموح لصاحب الحساب بس، وبشرط إنه إيميل إسلام المتأكد منه.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email == 'es.graphiic@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+  }
+}

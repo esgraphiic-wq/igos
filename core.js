@@ -1,0 +1,172 @@
+// منطق IGOS اللي مالوش علاقة بالمتصفح ولا Firebase: اختيار الذاكرة، بناء التعليمات، وتنسيق النص.
+// مفصول في ملف لوحده عشان يتجرّب لوحده.
+
+export const CORE_PREFIXES = ['00', '99'];
+export const LEARNED_FILE = '99-learned.md';
+export const MAX_EXTRA_FILES = 2;
+export const MEMORY_TAG = /\[\[\s*حفظ\s*:\s*([\s\S]*?)\]\]/g;
+
+export function isCore(name) {
+  return CORE_PREFIXES.some(p => name.startsWith(p));
+}
+
+const STOP = new Set(('في من على عن الى إلى اللي ده دي دا هو هي انا أنا انت إنت مع بس كده ايه إيه ازاي إزاي ' +
+  'عايز عاوز ممكن لو ان إن او أو يا ما مش هل كان كل اي أي و مين كام فين امتي ' +
+  'صباح مساء الخير النور اهلا ازيك شكرا تمام اسلام the a an of to in is for and or').split(' ').map(w => w
+  .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')));
+
+export function normalize(s) {
+  return (s || '').toLowerCase()
+    .replace(/[ً-ْـ]/g, '')   // التشكيل والتطويل
+    .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+}
+
+// تجذير خفيف: بيشيل السوابق (و، ال، بال، لل) واللواحق الشائعة عشان "والطباعه" تطابق "الطباعة" و"المذكره" تطابق "المذكرات".
+export function stem(w) {
+  let s = w;
+  if (s.length > 4 && /^[وفبلك]ال/.test(s)) s = s.slice(3);
+  else if (s.length > 4 && s.startsWith('لل')) s = s.slice(2);
+  else if (s.length > 3 && s.startsWith('ال')) s = s.slice(2);
+  else if (s.length > 4 && s.startsWith('و')) s = s.slice(1);
+  for (const suf of ['ات', 'ين', 'ون', 'ها', 'ه', 'ي']) {
+    if (s.endsWith(suf) && s.length - suf.length >= 3) { s = s.slice(0, -suf.length); break; }
+  }
+  return s;
+}
+
+export function tokens(s) {
+  return normalize(s).split(/\s+/).filter(w => w.length > 2 && !STOP.has(w)).map(stem).filter(w => w.length > 2);
+}
+
+// بيرجّع ملفات الذاكرة اللي تتبعت مع السؤال: الأساسية دايمًا + أقرب ملفين للموضوع.
+export function pickMemory(files, query) {
+  const core = files.filter(f => isCore(f.name));
+  const rest = files.filter(f => !isCore(f.name));
+  const q = [...new Set(tokens(query))];
+  if (!q.length) return { core, extra: [] };
+  const bodies = rest.map(f => normalize(f.name + ' ' + f.content));
+  const counts = bodies.map(body => q.map(w => body.split(w).length - 1));
+  // الكلمة اللي موجودة في ملفات كتير وزنها أقل (idf)، والملف القصير اللي الكلمة متكررة فيه وزنه أعلى.
+  const idf = q.map((_, i) => {
+    const df = counts.filter(c => c[i] > 0).length;
+    return df ? Math.log(1 + rest.length / df) : 0;
+  });
+  const scored = rest.map((f, k) => {
+    const norm = Math.sqrt(Math.max(bodies[k].length, 500) / 1000);
+    let score = 0;
+    q.forEach((_, i) => { if (counts[k][i]) score += idf[i] * (1 + Math.min(counts[k][i], 8) / norm * 0.3); });
+    return { f, score };
+  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+  if (!scored.length) return { core, extra: [] };
+  const top = scored[0].score;
+  // الملف التاني يتفتح بس لو قريب من الأول في الأهمية.
+  return { core, extra: scored.slice(0, MAX_EXTRA_FILES).filter(x => x.score >= top * 0.6).map(x => x.f) };
+}
+
+export function buildSystemPrompt(picked, now = new Date()) {
+  const parts = [
+    'إنت IGOS، الإيجنت الشخصي لإسلام. رد بالمصري، باختصار ووضوح، وابدأ بالمهم.',
+    'الملفات اللي تحت هي ذاكرتك عن إسلام وشغله. استخدمها كسياق مرجعي، ومتجيبش سيرة تفصيلة منها غير لما تفيد الرد.',
+    'لو معلومة مش موجودة في الذاكرة قول إنك مش متأكد واسأل، ومتخترعش ملفات أو روابط أو أرقام.',
+    'لو إسلام قال معلومة جديدة ثابتة عنه أو عن شغله، أو صحّح معلومة، اكتب في آخر ردّك سطر بالشكل ده بالظبط: [[حفظ: المعلومة في جملة واحدة]]. متكتبش السطر ده لأي حاجة مؤقتة أو لمعلومة موجودة أصلًا.',
+    `التاريخ والوقت دلوقتي: ${now.toLocaleString('ar-EG', { dateStyle: 'full', timeStyle: 'short' })}.`,
+  ];
+  for (const f of [...picked.core, ...picked.extra]) {
+    parts.push(`\n===== ملف: ${f.name} =====\n${f.content}`);
+  }
+  return parts.join('\n');
+}
+
+// بيفصل سطور [[حفظ: ...]] عن نص الرد.
+export function splitMemoryNotes(text) {
+  const notes = [];
+  const clean = (text || '').replace(MEMORY_TAG, (_, n) => {
+    const t = n.trim();
+    if (t) notes.push(t);
+    return '';
+  }).trim();
+  return { clean, notes };
+}
+
+export function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ماركداون بسيط وآمن: كل النص بيتعمله escape الأول.
+export function renderMarkdown(src) {
+  const blocks = [];
+  let s = escapeHtml(src || '').replace(/```([\s\S]*?)```/g, (_, code) => {
+    blocks.push(`<pre><code>${code.replace(/^\w*\n/, '')}</code></pre>`);
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+  const lines = s.split('\n');
+  const out = [];
+  let list = null;
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const inline = t => t
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    let m;
+    if ((m = line.match(/^\s*[-*•]\s+(.*)/))) {
+      if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
+      out.push(`<li>${inline(m[1])}</li>`);
+    } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) {
+      if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; }
+      out.push(`<li>${inline(m[1])}</li>`);
+    } else if ((m = line.match(/^#{1,4}\s+(.*)/))) {
+      closeList(); out.push(`<h4>${inline(m[1])}</h4>`);
+    } else if (!line.trim()) {
+      closeList();
+    } else {
+      closeList(); out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  closeList();
+  return out.join('').replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]);
+}
+
+// نص نضيف للقراءة بالصوت.
+export function speakable(text) {
+  return (text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>|]/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim();
+}
+
+// بيقرا ستريم SSE ويطلّع كل حتة نص. pick بتاخد الـ JSON وترجّع النص.
+export async function readSSE(response, pick, onText) {
+  const reader = response.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      try {
+        const t = pick(JSON.parse(data));
+        if (t) onText(t);
+      } catch { /* سطر ناقص، بنكمّل */ }
+    }
+  }
+}
+
+export const pickGemini = j => (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+export const pickOpenRouter = j => j.choices?.[0]?.delta?.content || '';
+
+// بيختار موديل Gemini افتراضي معقول من القائمة اللي راجعة من جوجل.
+export function defaultGeminiModel(ids) {
+  const usable = ids.filter(id => /gemini/.test(id) && !/(image|tts|live|embedding|audio|vision|robotics|computer)/.test(id));
+  return usable.find(id => /flash-latest$/.test(id))
+    || usable.find(id => /flash/.test(id) && !/lite|preview|exp/.test(id))
+    || usable.find(id => /flash/.test(id))
+    || usable[0] || '';
+}

@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  pickMemory, buildSystemPrompt, splitMemoryNotes, renderMarkdown, speakable,
+  readSSE, pickGemini, pickOpenRouter, defaultGeminiModel, isCore,
+} from './core.js';
+
+const files = [
+  { name: '00-igos-core.md', content: 'إسلام صابر من المنصورة' },
+  { name: '04-ajdad-orders.md', content: 'قواعد إصدار البوليصات. طلبات لوجستي تتحول لسحاب. التحويل البنكي مايتصدرش.' },
+  { name: '09-islam-graphic-shop.md', content: 'تسعير الطباعة. كرتونة الفور 550 جنيه. المذكرات.' },
+  { name: '99-learned.md', content: '- معلومة' },
+];
+
+test('core files are always included', () => {
+  const p = pickMemory(files, 'صباح الخير');
+  assert.deepEqual(p.core.map(f => f.name), ['00-igos-core.md', '99-learned.md']);
+  assert.equal(p.extra.length, 0);
+});
+
+test('picks the file that matches the topic', () => {
+  const p = pickMemory(files, 'إيه قواعد إصدار البوليصات للتحويل البنكي؟');
+  assert.equal(p.extra[0].name, '04-ajdad-orders.md');
+  const q = pickMemory(files, 'سعر كرتونة الفور كام');
+  assert.equal(q.extra[0].name, '09-islam-graphic-shop.md');
+});
+
+test('arabic letter variants still match', () => {
+  const p = pickMemory(files, 'المذكرة والطباعه');
+  assert.equal(p.extra[0]?.name, '09-islam-graphic-shop.md');
+});
+
+test('isCore', () => {
+  assert.ok(isCore('00-x.md')); assert.ok(isCore('99-learned.md')); assert.ok(!isCore('04-a.md'));
+});
+
+test('system prompt contains picked files only', () => {
+  const s = buildSystemPrompt(pickMemory(files, 'البوليصات'), new Date('2026-12-06T12:00:00Z'));
+  assert.match(s, /ملف: 00-igos-core\.md/);
+  assert.match(s, /ملف: 04-ajdad-orders\.md/);
+  assert.doesNotMatch(s, /ملف: 09-islam-graphic-shop\.md/);
+});
+
+test('memory notes are split out of the reply', () => {
+  const r = splitMemoryNotes('تمام يا إسلام.\n[[حفظ: فرع الكنافة الجديد في بريدة]]');
+  assert.equal(r.clean, 'تمام يا إسلام.');
+  assert.deepEqual(r.notes, ['فرع الكنافة الجديد في بريدة']);
+  assert.deepEqual(splitMemoryNotes('رد عادي').notes, []);
+  assert.deepEqual(splitMemoryNotes('أ [[حفظ: واحد]] ب [[ حفظ : اتنين ]]').notes, ['واحد', 'اتنين']);
+});
+
+test('markdown is escaped and formatted', () => {
+  const h = renderMarkdown('<script>alert(1)</script>\n**مهم**\n- أ\n- ب\n1. واحد\n`x<y`');
+  assert.doesNotMatch(h, /<script>/);
+  assert.match(h, /&lt;script&gt;/);
+  assert.match(h, /<strong>مهم<\/strong>/);
+  assert.match(h, /<ul><li>أ<\/li><li>ب<\/li><\/ul>/);
+  assert.match(h, /<ol><li>واحد<\/li><\/ol>/);
+  assert.match(h, /<code>x&lt;y<\/code>/);
+});
+
+test('markdown links only allow http(s)', () => {
+  assert.match(renderMarkdown('[جوجل](https://google.com)'), /<a href="https:\/\/google\.com"/);
+  assert.doesNotMatch(renderMarkdown('[x](javascript:alert(1))'), /<a /);
+});
+
+test('code blocks keep their content', () => {
+  const h = renderMarkdown('```js\nconst a = 1 < 2;\n```');
+  assert.match(h, /<pre><code>const a = 1 &lt; 2;\n<\/code><\/pre>/);
+});
+
+test('speakable strips markup', () => {
+  assert.equal(speakable('**أهلًا** `كود` [لينك](https://a.b)'), 'أهلًا كود لينك');
+});
+
+function sseResponse(chunks) {
+  const enc = new TextEncoder();
+  return { body: new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(enc.encode(x)); c.close(); } }) };
+}
+
+test('reads a Gemini SSE stream split across chunks', async () => {
+  const a = JSON.stringify({ candidates: [{ content: { parts: [{ text: 'أهلًا ' }] } }] });
+  const b = JSON.stringify({ candidates: [{ content: { parts: [{ text: 'يا إسلام' }] } }] });
+  const raw = `data: ${a}\r\n\r\ndata: ${b}\r\n\r\n`;
+  let out = '';
+  await readSSE(sseResponse([raw.slice(0, 25), raw.slice(25)]), pickGemini, t => { out += t; });
+  assert.equal(out, 'أهلًا يا إسلام');
+});
+
+test('reads an OpenRouter SSE stream with comments and DONE', async () => {
+  const raw = ': OPENROUTER PROCESSING\n\ndata: {"choices":[{"delta":{"content":"تم"}}]}\n\ndata: {"choices":[{"delta":{}}]}\n\ndata: [DONE]\n\n';
+  let out = '';
+  await readSSE(sseResponse([raw]), pickOpenRouter, t => { out += t; });
+  assert.equal(out, 'تم');
+});
+
+test('default Gemini model prefers a stable flash text model', () => {
+  assert.equal(defaultGeminiModel(['gemini-3-pro', 'gemini-3-flash-image', 'gemini-3-flash-lite', 'gemini-3-flash']), 'gemini-3-flash');
+  assert.equal(defaultGeminiModel(['gemini-flash-latest', 'gemini-3-flash']), 'gemini-flash-latest');
+  assert.equal(defaultGeminiModel(['gemini-3-flash-preview']), 'gemini-3-flash-preview');
+  assert.equal(defaultGeminiModel([]), '');
+});
