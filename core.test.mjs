@@ -94,9 +94,10 @@ test('reads an OpenRouter SSE stream with comments and DONE', async () => {
   assert.equal(out, 'تم');
 });
 
-test('default Gemini model prefers a stable flash text model', () => {
-  assert.equal(defaultGeminiModel(['gemini-3-pro', 'gemini-3-flash-image', 'gemini-3-flash-lite', 'gemini-3-flash']), 'gemini-3-flash');
+test('default Gemini model prefers the fast lite alias, then flash', () => {
+  assert.equal(defaultGeminiModel(['gemini-pro-latest', 'gemini-flash-latest', 'gemini-flash-lite-latest']), 'gemini-flash-lite-latest');
   assert.equal(defaultGeminiModel(['gemini-flash-latest', 'gemini-3-flash']), 'gemini-flash-latest');
+  assert.equal(defaultGeminiModel(['gemini-3-pro', 'gemini-3-flash-image', 'gemini-omni-flash-preview', 'gemini-3-flash']), 'gemini-3-flash');
   assert.equal(defaultGeminiModel(['gemini-3-flash-preview']), 'gemini-3-flash-preview');
   assert.equal(defaultGeminiModel([]), '');
 });

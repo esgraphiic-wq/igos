@@ -223,11 +223,13 @@ export function buildJudgePrompt(question, answers) {
 
 export const shortModel = id => (id || '').replace(/^(gemini|or):/, '').replace(/:free$/, '');
 
-// بيختار موديل Gemini افتراضي معقول من القائمة اللي راجعة من جوجل.
+// بيختار موديل Gemini افتراضي من القائمة اللي راجعة من جوجل.
+// الأولوية للموديل الخفيف (lite) لأنه بيرد في ثواني على الباقة المجانية، والأتقل ساعات بيتأخر دقيقة.
 export function defaultGeminiModel(ids) {
-  const usable = ids.filter(id => /gemini/.test(id) && !/(image|tts|live|embedding|audio|vision|robotics|computer)/.test(id));
-  return usable.find(id => /flash-latest$/.test(id))
-    || usable.find(id => /flash/.test(id) && !/lite|preview|exp/.test(id))
+  const usable = ids.filter(id => /gemini/.test(id) && !/(image|tts|live|embedding|audio|vision|robotics|computer|omni)/.test(id));
+  return usable.find(id => /flash-lite-latest$/.test(id))
+    || usable.find(id => /flash-latest$/.test(id))
+    || usable.find(id => /flash/.test(id) && !/preview|exp/.test(id))
     || usable.find(id => /flash/.test(id))
     || usable[0] || '';
 }
